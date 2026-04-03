@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Projeto Casa 3D — Moradia em Desnivel</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden}
+canvas{display:block}
+#ui{position:absolute;top:0;left:0;width:100%;padding:10px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:10}
+#ui>*{pointer-events:auto}
+#hdr{background:rgba(20,20,35,0.82);color:#fff;padding:10px 16px;border-radius:8px;backdrop-filter:blur(12px)}
+#hdr h1{font-size:15px;margin-bottom:2px}
+#hdr p{font-size:10px;color:#aaa}
+#pan{background:rgba(20,20,35,0.82);color:#fff;padding:8px 12px;border-radius:8px;backdrop-filter:blur(12px);min-width:195px;max-height:94vh;overflow-y:auto;font-size:12px}
+#pan::-webkit-scrollbar{width:3px}
+#pan::-webkit-scrollbar-thumb{background:#555;border-radius:2px}
+#pan h3{font-size:10px;margin:7px 0 3px;color:#818cf8;text-transform:uppercase;letter-spacing:.8px}
+#pan h3:first-child{margin-top:0}
+.b{display:block;width:100%;padding:5px 8px;margin:2px 0;background:#1a1a35;border:1px solid #333;color:#bbb;border-radius:4px;cursor:pointer;font-size:11px;text-align:left;transition:.15s}
+.b:hover{background:#33336a;color:#fff}
+.b.on{background:#6366f1;border-color:#818cf8;color:#fff}
+#msg{position:absolute;bottom:45px;left:50%;transform:translateX(-50%);background:rgba(99,102,241,.9);color:#fff;padding:7px 18px;border-radius:6px;font-size:13px;font-weight:600;opacity:0;transition:opacity .35s;pointer-events:none}
+#tip{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#777;padding:5px 12px;border-radius:5px;font-size:10px;backdrop-filter:blur(6px)}
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="hdr"><h1>Projeto Casa 3D</h1><p>Lote 14×140m | 2 Pisos desnivel | T3+Cave | Garagem 2 carros | Piscina</p></div>
+  <div id="pan">
+    <h3>Pisos</h3>
+    <button class="b on" onclick="S.all()">Casa Completa</button>
+    <button class="b" onclick="S.floor(0)">Cave (Piso Inferior)</button>
+    <button class="b" onclick="S.floor(1)">T3 (Piso Superior)</button>
+    <h3>Elementos</h3>
+    <button class="b" onclick="S.tog('roof')">Telhado</button>
+    <button class="b" onclick="S.tog('pool')">Piscina</button>
+    <button class="b" onclick="S.tog('transp')">Paredes Transparentes</button>
+    <button class="b" onclick="S.tog('labels')">Etiquetas</button>
+    <button class="b" onclick="S.tog('furn')">Mobilia</button>
+    <button class="b" onclick="S.tog('terrain')">Terreno</button>
+    <h3>Vistas</h3>
+    <button class="b" onclick="S.view('front')">Frente (Muro+Portao)</button>
+    <button class="b" onclick="S.view('facade')">Fachada Frontal</button>
+    <button class="b" onclick="S.view('left')">Lateral Esquerda</button>
+    <button class="b" onclick="S.view('right')">Lateral Direita</button>
+    <button class="b" onclick="S.view('back')">Traseiras (Cave)</button>
+    <button class="b" onclick="S.view('top')">Planta (Cima)</button>
+    <button class="b" onclick="S.view('3d')">Perspetiva</button>
+    <button class="b" onclick="S.view('section')">Corte (Desnivel)</button>
+  </div>
+</div>
+<div id="msg"></div>
+<div id="tip">Arrastar: rodar · Scroll: zoom · Shift+arrastar: mover</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import*as T from'three';
+import{OrbitControls}from'three/addons/controls/OrbitControls.js';
+import{CSS2DRenderer,CSS2DObject}from'three/addons/renderers/CSS2DRenderer.js';
+
+/* ============ SCENE ============ */
+const sc=new T.Scene();
+sc.background=new T.Color(0x78b8e0);
+sc.fog=new T.FogExp2(0x78b8e0,0.005);
+const cam=new T.PerspectiveCamera(45,innerWidth/innerHeight,.1,400);
+cam.position.set(28,20,35);
+const ren=new T.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight);ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;
+ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=1.1;
+document.body.appendChild(ren.domElement);
+const labR=new CSS2DRenderer();labR.setSize(innerWidth,innerHeight);
+labR.domElement.style.cssText='position:absolute;top:0;pointer-events:none';
+document.body.appendChild(labR.domElement);
+const oc=new OrbitControls(cam,ren.domElement);
+oc.enableDamping=true;oc.dampingFactor=.06;oc.target.set(0,3,-3);
+
+/* ============ LIGHT ============ */
+sc.add(new T.HemisphereLight(0x88ccee,0x446633,.55));
+const sun=new T.DirectionalLight(0xfff4dd,2.2);
+sun.position.set(14,28,18);sun.castShadow=true;
+sun.shadow.mapSize.set(4096,4096);
+const s=sun.shadow.camera;s.near=1;s.far=90;s.left=-35;s.right=35;s.top=35;s.bottom=-35;
+sun.shadow.bias=-.0003;sc.add(sun);
+sc.add(new T.DirectionalLight(0x8899cc,.35).translateX(-12).translateY(14).translateZ(-10));
+
+/* ============ DIMS ============ */
+const W=10,D=8,H=3,WL=.25;
+const DROP=H+.2; // terrain drop (cave height)
+const uY=DROP;   // upper floor Y
+const gW=6,gD=5.5;
+
+/* ============ GROUPS ============ */
+const GR={
+  house:new T.Group(),cave:new T.Group(),upper:new T.Group(),
+  roof:new T.Group(),pool:new T.Group(),ext:new T.Group(),
+  lab:new T.Group(),fL:new T.Group(),fU:new T.Group(),ter:new T.Group()
+};
+
+/* ============ MATERIALS ============ */
+const M={
+  wall:new T.MeshStandardMaterial({color:0xf5f2ec,roughness:.82,side:T.DoubleSide}),
+  wI:new T.MeshStandardMaterial({color:0xeceae4,roughness:.88}),
+  fl:new T.MeshStandardMaterial({color:0xd5cbb5,roughness:.5}),
+  ceil:new T.MeshStandardMaterial({color:0xf5f3ef,roughness:.92}),
+  rf:new T.MeshStandardMaterial({color:0x484848,roughness:.4,metalness:.25}),
+  rfT:new T.MeshStandardMaterial({color:0xf8f8f8,roughness:.35}),
+  gl:new T.MeshStandardMaterial({color:0x88ccee,roughness:.02,metalness:.12,transparent:true,opacity:.42,side:T.DoubleSide}),
+  wF:new T.MeshStandardMaterial({color:0x222,roughness:.2,metalness:.55}),
+  dr:new T.MeshStandardMaterial({color:0x5a3e2a,roughness:.32}),
+  drF:new T.MeshStandardMaterial({color:0x382618,roughness:.3}),
+  mDr:new T.MeshStandardMaterial({color:0x45322a,roughness:.28}),
+  gDr:new T.MeshStandardMaterial({color:0x444,roughness:.3,metalness:.65}),
+  gLn:new T.MeshStandardMaterial({color:0x2a2a2a,roughness:.25,metalness:.5}),
+  gr:new T.MeshStandardMaterial({color:0x4a8a42,roughness:.95}),
+  dirt:new T.MeshStandardMaterial({color:0x8a7050,roughness:.9}),
+  ret:new T.MeshStandardMaterial({color:0x9a9080,roughness:.8}),
+  pv:new T.MeshStandardMaterial({color:0x8a8a8a,roughness:.72}),
+  drv:new T.MeshStandardMaterial({color:0x707070,roughness:.62}),
+  fnc:new T.MeshStandardMaterial({color:0xd5cdc0,roughness:.68}),
+  pil:new T.MeshStandardMaterial({color:0xc5bdb0,roughness:.52}),
+  gt:new T.MeshStandardMaterial({color:0x1a1a1a,roughness:.2,metalness:.85}),
+  gtB:new T.MeshStandardMaterial({color:0x222,roughness:.18,metalness:.82}),
+  kit:new T.MeshStandardMaterial({color:0x6a5838,roughness:.38}),
+  cnt:new T.MeshStandardMaterial({color:0xddd8cc,roughness:.12}),
+  fur:new T.MeshStandardMaterial({color:0x7a5838,roughness:.42}),
+  sfa:new T.MeshStandardMaterial({color:0x4a3525,roughness:.68}),
+  sfC:new T.MeshStandardMaterial({color:0x5a4535,roughness:.78}),
+  bed:new T.MeshStandardMaterial({color:0xddd8cc,roughness:.82}),
+  bF:new T.MeshStandardMaterial({color:0x6a5018,roughness:.42}),
+  plw:new T.MeshStandardMaterial({color:0xf8f4ea,roughness:.88}),
+  tl:new T.MeshStandardMaterial({color:0xddddd5,roughness:.22}),
+  toi:new T.MeshStandardMaterial({color:0xeeeae5,roughness:.12}),
+  wat:new T.MeshStandardMaterial({color:0x44ccff,roughness:.005,metalness:.05,transparent:true,opacity:.82}),
+  pW:new T.MeshStandardMaterial({color:0x2288cc,roughness:.2}),
+  pE:new T.MeshStandardMaterial({color:0xf0ece0,roughness:.25}),
+  dk:new T.MeshStandardMaterial({color:0x9e7e52,roughness:.55}),
+  st:new T.MeshStandardMaterial({color:0xada890,roughness:.52}),
+  tv:new T.MeshStandardMaterial({color:0x0a0a0a,roughness:.08,metalness:.3}),
+  c1:new T.MeshStandardMaterial({color:0x181828,roughness:.12,metalness:.65}),
+  c2:new T.MeshStandardMaterial({color:0x881818,roughness:.12,metalness:.65}),
+  cG:new T.MeshStandardMaterial({color:0x2a3540,roughness:.04,metalness:.3,transparent:true,opacity:.55}),
+  hl:new T.MeshStandardMaterial({color:0xffffe0,emissive:0x444400,roughness:.08}),
+  wh:new T.MeshStandardMaterial({color:0x080808,roughness:.85}),
+  // Front facade panels (modern look)
+  facPanel:new T.MeshStandardMaterial({color:0xe8e2d8,roughness:.5}),
+  facDark:new T.MeshStandardMaterial({color:0x3a3a3a,roughness:.3,metalness:.4}),
+};
+
+/* ============ HELPERS ============ */
+function B(w,h,d,m,x,y,z,g){const o=new T.Mesh(new T.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o);return o}
+function C(r,h,m,x,y,z,g,s=16){const o=new T.Mesh(new T.CylinderGeometry(r,r,h,s),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o);return o}
+
+function winZ(w,h,x,y,z,g,d=2){
+  const f=.05;
+  B(w+.08,f,.1,M.wF,x,y,z,g);B(w+.08,f,.1,M.wF,x,y-h,z,g);
+  B(f,h+f,.1,M.wF,x-w/2,y-h/2,z,g);B(f,h+f,.1,M.wF,x+w/2,y-h/2,z,g);
+  B(w,.03,.06,M.wF,x,y-h/2,z,g);
+  for(let i=1;i<d;i++)B(.03,h,.06,M.wF,x-w/2+(w/d)*i,y-h/2,z,g);
+  B(w-.02,h-.02,.025,M.gl,x,y-h/2,z,g);
+  B(w+.14,.035,.13,M.wF,x,y-h-.018,z+.04,g);
+}
+function winX(w,h,x,y,z,g,d=2){
+  const f=.05;
+  B(.1,f,w+.08,M.wF,x,y,z,g);B(.1,f,w+.08,M.wF,x,y-h,z,g);
+  B(.1,h+f,f,M.wF,x,y-h/2,z-w/2,g);B(.1,h+f,f,M.wF,x,y-h/2,z+w/2,g);
+  B(.06,.03,w,M.wF,x,y-h/2,z,g);
+  for(let i=1;i<d;i++)B(.06,h,.03,M.wF,x,y-h/2,z-w/2+(w/d)*i,g);
+  B(.025,h-.02,w-.02,M.gl,x,y-h/2,z,g);
+  B(.13,.035,w+.14,M.wF,x+.04,y-h-.018,z,g);
+}
+function drZ(w,h,x,y,z,g,m=M.dr){
+  B(w+.1,.05,.12,M.drF,x,y+h/2+.025,z,g);
+  B(.04,h,.12,M.drF,x-w/2-.02,y,z,g);B(.04,h,.12,M.drF,x+w/2+.02,y,z,g);
+  B(w,h,.045,m,x,y,z,g);
+  B(.03,.1,.06,M.wF,x+w/3,y+.15,z+.05,g);C(.018,.05,M.wF,x+w/3,y+.15,z+.08,g,8);
+}
+function drX(w,h,x,y,z,g,m=M.dr){
+  B(.12,.05,w+.1,M.drF,x,y+h/2+.025,z,g);
+  B(.12,h,.04,M.drF,x,y,z-w/2-.02,g);B(.12,h,.04,M.drF,x,y,z+w/2+.02,g);
+  B(.045,h,w,m,x,y,z,g);
+}
+function lbl(t,x,y,z,g,c='#fff'){
+  const d=document.createElement('div');d.textContent=t;
+  d.style.cssText=`color:${c};font-size:9px;font-family:'Segoe UI',sans-serif;background:rgba(0,0,0,.52);padding:2px 6px;border-radius:3px;white-space:nowrap`;
+  const o=new CSS2DObject(d);o.position.set(x,y,z);g.add(o);return o;
+}
+
+/* ============ GROUND + TERRAIN ============ */
+const gnd=new T.Mesh(new T.PlaneGeometry(120,160),M.gr);
+gnd.rotation.x=-Math.PI/2;gnd.position.y=-.05;gnd.receiveShadow=true;sc.add(gnd);
+
+// Street-level terrain (front) at Y=uY
+B(22,DROP,20,M.dirt,0,DROP/2,-D/2-gD-12,GR.ter);
+B(22,.06,20,M.gr,0,DROP+.03,-D/2-gD-12,GR.ter);
+
+// Sloping terrain on sides
+for(let i=0;i<10;i++){
+  const f=i/9,yH=DROP*(1-f*.95);
+  const zP=-D/2-gD-2+f*(D+gD+6);
+  if(yH>.2){
+    B(.28,yH,1.5,M.ret,-W/2-1.8,yH/2,zP,GR.ter);
+    B(.28,yH,1.5,M.ret,W/2+1.8,yH/2,zP,GR.ter);
+    B(4,yH,1.3,M.dirt,-W/2-5,yH/2,zP,GR.ter);
+    B(4,yH,1.3,M.dirt,W/2+5,yH/2,zP,GR.ter);
+  }
+}
+// Lot boundary indication (140m long)
+B(.05,.3,60,M.ret,-7,.15,-D/2-gD+20,GR.ter);
+B(.05,.3,60,M.ret,7,.15,-D/2-gD+20,GR.ter);
+
+// Street pavement
+B(18,.06,6,M.pv,0,DROP+.04,-D/2-gD-8,GR.ext);
+
+/* ============ CAVE (Y=0) ============ */
+B(W,.18,D,M.fl,0,.09,0,GR.cave); // floor
+B(W,.12,D,M.ceil,0,H+.1,0,GR.cave); // ceiling
+
+// Walls (NO full back wall - portada replaces it)
+B(W,H,WL,M.wall,0,H/2+.2,-D/2,GR.cave);  // front wall
+// Back wall (Z+): only small side sections, rest is portada glass
+// (built below in the portada section)
+B(WL,H,D,M.wall,-W/2,H/2+.2,0,GR.cave);  // left wall
+B(WL,H,D,M.wall,W/2,H/2+.2,0,GR.cave);   // right wall
+
+// ===== CAVE WINDOWS & DOORS (per plan Image 10) =====
+// Orientation: Z- = front (entrance/kitchen side), Z+ = back (garden/pool side)
+
+// Back wall (Z+): HUGE 3-panel glass door/window (portada) in living area
+// This is a panoramic sliding glass door divided in 3 sections, floor-to-near-ceiling
+{
+  const gpW=7.5, gpH=2.5, gpY=uY?0:0; // full width of living area
+  const panW=gpW/3;
+  const gpBase=.3; // small base wall below glass
+  const gpTop=H-gpH-gpBase+.2;
+  // Base wall strip
+  B(gpW,gpBase,WL,M.wall,0,gpBase/2+.2,D/2,GR.cave);
+  // Top wall strip above glass
+  if(gpTop>.1) B(gpW,gpTop,WL,M.wall,0,H-.05-gpTop/2,D/2,GR.cave);
+  // 3 glass panels
+  for(let i=0;i<3;i++){
+    const px=-gpW/2+panW/2+i*panW;
+    // Glass panel
+    B(panW-.12,gpH,.03,M.gl,px,gpBase+gpH/2+.2,D/2,GR.cave);
+    // Frame: top
+    B(panW,.05,.08,M.wF,px,gpBase+gpH+.2,D/2,GR.cave);
+    // Frame: bottom
+    B(panW,.05,.08,M.wF,px,gpBase+.2,D/2,GR.cave);
+    // Frame: left
+    B(.05,gpH,.08,M.wF,px-panW/2,gpBase+gpH/2+.2,D/2,GR.cave);
+    // Frame: right
+    B(.05,gpH,.08,M.wF,px+panW/2,gpBase+gpH/2+.2,D/2,GR.cave);
+    // Horizontal mid-bar
+    B(panW-.1,.03,.06,M.wF,px,gpBase+gpH/2+.2,D/2,GR.cave);
+  }
+  // Sliding rail at top
+  B(gpW+.1,.04,.04,M.wF,0,gpBase+gpH+.23,D/2+.05,GR.cave);
+  // Handle on center panel
+  B(.03,.18,.06,M.wF,panW/2-.1,gpBase+gpH/2+.2,D/2+.05,GR.cave);
+  B(.03,.18,.06,M.wF,-panW/2+.1,gpBase+gpH/2+.2,D/2+.05,GR.cave);
+}
+// Wall sections on sides of the glass (left and right ends)
+B((W-7.5)/2,H,WL,M.wall,-W/2+(W-7.5)/4,H/2+.2,D/2,GR.cave);
+B((W-7.5)/2,H,WL,M.wall,W/2-(W-7.5)/4,H/2+.2,D/2,GR.cave);
+lbl('Portada 3 Paineis (Vista Piscina)',0,2.9,D/2+.5,GR.lab,'#ffe');
+
+// Left wall (X-): 3 narrow slit windows (Image 4)
+winX(.42,.85,-W/2,2.4,-2,GR.cave,1);
+winX(.42,.85,-W/2,2.4,0,GR.cave,1);
+winX(.42,.85,-W/2,2.4,2,GR.cave,1);
+lbl('3 Seteiras',-W/2-.6,2.6,0,GR.lab,'#8ce');
+
+// Right wall (X+): DOOR from kitchen to outside + small window
+// Kitchen access door to exterior (right lateral, when facing house from front)
+drX(.95,2.2,W/2,1.3,-1,GR.cave,M.mDr);
+lbl('Porta Cozinha→Exterior',W/2+.5,2.5,-1,GR.lab,'#fc0');
+// Small window near stairs
+winX(.55,.45,W/2,2.55,-2.8,GR.cave,1);
+
+// ===== CAVE INTERIOR (per plan Image 10) =====
+// Plan orientation: top=front(Z-), bottom=back(Z+/garden)
+// Top-left: Bedroom (not finalized) + WC
+// Top-center: Kitchen (L-shape counter along front wall + peninsula)
+// Top-right: Stairs
+// Center: Dining table
+// Bottom: Living/sofa area facing garden windows
+
+// --- BEDROOM (top-left = front-left, X-, Z-) ---
+// Partition walls enclosing bedroom
+B(4,H,WL,M.wI,-3,H/2+.2,-1.2,GR.cave);   // horizontal wall (bedroom south boundary)
+B(WL,H,2.8,M.wI,-1,H/2+.2,-D/2+1.4,GR.cave); // vertical wall (bedroom east boundary)
+// Bedroom door
+drX(.7,2.08,-1,1.24,-2,GR.cave);
+// Bed
+B(1.55,.12,1.95,M.bF,-3.2,.32,-2.8,GR.fL);
+B(1.38,.24,1.75,M.bed,-3.2,.54,-2.8,GR.fL);
+B(.48,.11,.32,M.plw,-3.2,.7,-3.5,GR.fL);
+B(1.55,.55,.06,M.bF,-3.2,.48,-3.65,GR.fL); // headboard against front wall
+// WC inside bedroom (small corner)
+B(WL,H,1.2,M.wI,-2.2,H/2+.2,-1.8,GR.cave);
+B(1.2,H,WL,M.wI,-2.8,H/2+.2,-1.2,GR.cave);
+B(.6,.06,.6,M.tl,-2.8,.13,-1.6,GR.fL);    // shower base
+B(.32,.32,.26,M.toi,-2.5,.36,-1.35,GR.fL); // toilet
+lbl('Quarto',-3.2,1.5,-2.8,GR.lab,'#f88');
+lbl('WC',-2.6,1.5,-1.5,GR.lab,'#8df');
+
+// --- KITCHEN (top-center = front area, along Z- wall) ---
+// Counter along front wall (Z = -D/2 + 0.7)
+B(3.5,.88,.55,M.kit,1,0.64,-D/2+.7,GR.fL);
+B(3.5,.035,.57,M.cnt,1,1.1,-D/2+.7,GR.fL);   // countertop
+// Upper cabinets on front wall
+B(3.5,.52,.3,M.kit,1,2.42,-D/2+.45,GR.fL);
+// Peninsula/island extending toward center
+B(.55,.88,2,M.kit,-.4,.64,-D/2+1.7,GR.fL);
+B(.57,.035,2,M.cnt,-.4,1.1,-D/2+1.7,GR.fL);
+// Sink on counter
+B(.5,.06,.4,M.tl,1.8,1.12,-D/2+.7,GR.fL);
+// Stove/hob on counter
+B(.5,.025,.45,M.wF,.5,1.11,-D/2+.7,GR.fL);
+lbl('Cozinha',1,1.8,-D/2+.8,GR.lab,'#fa0');
+
+// --- DINING TABLE (center of open space) ---
+B(1.2,.045,1.7,M.fur,1.5,.92,0,GR.fL);  // oval-ish table (taller in Z)
+// Table legs
+for(const[a,b]of[[-.45,-.65],[.45,-.65],[-.45,.65],[.45,.65]])
+  B(.055,.72,.055,M.fur,1.5+a,.46,b,GR.fL);
+// 6 Chairs around table
+for(const[cx,cz,bk]of[[.7,0,-.22],[2.3,0,.22],[1.5,-.95,0],[1.5,.95,0],[.9,.7,-.15],[2.1,.7,.15]]){
+  B(.36,.03,.36,M.fur,cx,.56,cz,GR.fL);
+  const bz=Math.abs(bk)>.1?cz:cz+(cz<0?.2:-.2);
+  B(.36,.42,.035,M.fur,cx,.8,bz,GR.fL);
+}
+lbl('Mesa (6 lug.)',1.5,1.3,0,GR.lab);
+
+// --- LIVING AREA (bottom = back area Z+, facing garden windows) ---
+// L-shaped sofa near back wall, facing the garden
+B(2.5,.36,.82,M.sfa,-1.5,.36,2.5,GR.fL);       // long section along Z+
+B(2.5,.22,.78,M.sfC,-1.5,.6,2.5,GR.fL);         // cushions
+B(2.5,.48,.1,M.sfa,-1.5,.68,2.92,GR.fL);        // backrest (against back area)
+B(.82,.36,1.8,M.sfa,-2.88,.36,1.5,GR.fL);       // L extension (left side)
+B(.78,.22,1.8,M.sfC,-2.88,.6,1.5,GR.fL);        // L cushions
+B(.1,.48,1.8,M.sfa,-3.3,.68,1.5,GR.fL);         // L backrest
+
+// TV on wall (between kitchen area and living area, facing sofa)
+B(1.3,.78,.035,M.tv,1.5,1.58,-.5,GR.fL);
+B(.035,.35,.2,M.wF,1.5,.98,-.48,GR.fL);          // TV mount
+B(.8,.45,.3,M.fur,1.5,.42,-.42,GR.fL);           // TV unit/cabinet
+
+// Coffee table
+B(.7,.04,.5,M.fur,-.8,.42,1.6,GR.fL);
+// Small side table
+B(.4,.5,.35,M.fur,.2,.45,2.6,GR.fL);
+
+lbl('Sala de Estar',-1.5,1.3,2,GR.lab);
+
+// --- STAIRS (top-right = front-right, X+, Z-) ---
+// Stairs go UP from cave to upper floor, protruding to the right
+for(let i=0;i<16;i++)
+  B(1.18,.16,.19,M.st,W/2-.88,.28+i*(H/16),-D/2+.7+i*.22,GR.cave);
+// Stair walls
+B(.06,H,3.8,M.wI,W/2-1.5,H/2+.2,-D/2+2.2,GR.cave);
+B(.06,H,3.8,M.wI,W/2-.26,H/2+.2,-D/2+2.2,GR.cave);
+// Stair rail
+B(.04,.9,.04,M.wF,W/2-1.5,H-.2,-D/2+.5,GR.cave);
+B(.04,.9,.04,M.wF,W/2-1.5,H-.2,-D/2+3.8,GR.cave);
+B(.04,.04,3.3,M.wF,W/2-1.5,H+.15,-D/2+2.15,GR.cave);
+lbl('Escadas',W/2-.88,2.2,-D/2+2,GR.lab,'#ccc');
+
+// POOL (behind the house, BURIED, with deck surround)
+const pW=7,pD=4,pH=1.5,pX=0,pZ=D/2+6;
+// Pool materials
+const poolBlue=new T.MeshStandardMaterial({color:0x2288cc,roughness:.12}); // blue tile interior
+const poolFloor=new T.MeshStandardMaterial({color:0x1a6699,roughness:.18}); // darker blue floor
+const poolWater=new T.MeshStandardMaterial({color:0x44ddff,roughness:.002,metalness:.04,transparent:true,opacity:.78}); // clear turquoise water
+const deckWood=new T.MeshStandardMaterial({color:0x8B6914,roughness:.6}); // warm wood deck
+const copingStone=new T.MeshStandardMaterial({color:0xEDE8DA,roughness:.2}); // light stone coping
+
+// Pool floor (underground, darker blue)
+B(pW-.05,.12,pD-.05,poolFloor,pX,-pH+.06,pZ,GR.pool);
+// Pool walls (underground, blue tiles)
+B(pW,pH,.08,poolBlue,pX,-pH/2,pZ-pD/2+.04,GR.pool);
+B(pW,pH,.08,poolBlue,pX,-pH/2,pZ+pD/2-.04,GR.pool);
+B(.08,pH,pD,poolBlue,pX-pW/2+.04,-pH/2,pZ,GR.pool);
+B(.08,pH,pD,poolBlue,pX+pW/2-.04,-pH/2,pZ,GR.pool);
+// Water line on walls (lighter stripe near top)
+const waterLine=new T.MeshStandardMaterial({color:0x55ccee,roughness:.1});
+B(pW-.1,.08,.04,waterLine,pX,-.15,pZ-pD/2+.1,GR.pool);
+B(pW-.1,.08,.04,waterLine,pX,-.15,pZ+pD/2-.1,GR.pool);
+B(.04,.08,pD-.1,waterLine,pX-pW/2+.1,-.15,pZ,GR.pool);
+B(.04,.08,pD-.1,waterLine,pX+pW/2-.1,-.15,pZ,GR.pool);
+
+// Water surface (just below ground, visible from above)
+B(pW-.15,.05,pD-.15,poolWater,pX,-.08,pZ,GR.pool);
+
+// Stone coping around pool edge (sits on ground, thin border)
+B(pW+.6,.06,.3,copingStone,pX,.03,pZ-pD/2-.05,GR.pool);
+B(pW+.6,.06,.3,copingStone,pX,.03,pZ+pD/2+.05,GR.pool);
+B(.3,.06,pD+.6,copingStone,pX-pW/2-.05,.03,pZ,GR.pool);
+B(.3,.06,pD+.6,copingStone,pX+pW/2+.05,.03,pZ,GR.pool);
+
+// Steps inside pool (descending, blue)
+for(let i=0;i<4;i++){
+  const stepBlue=new T.MeshStandardMaterial({color:0x3399cc,roughness:.15});
+  B(1.2,.08,.3,stepBlue,pX,-.08-i*.35,pZ+pD/2-.35-i*.3,GR.pool);
+}
+
+// ===== DECK (wood, separate pieces around pool, NOT covering water) =====
+const dkW=1.5; // deck width around pool
+const dkGap=pZ-pD/2-D/2; // gap from house to pool front edge
+
+// Deck: between house and pool (transition area)
+B(pW+dkW*2+.6,.08,dkGap,deckWood,pX,.04,D/2+dkGap/2,GR.pool);
+// Deck: left side of pool
+B(dkW,.08,pD+.3,deckWood,pX-pW/2-dkW/2-.15,.04,pZ,GR.pool);
+// Deck: right side of pool
+B(dkW,.08,pD+.3,deckWood,pX+pW/2+dkW/2+.15,.04,pZ,GR.pool);
+// Deck: behind pool
+B(pW+dkW*2+.6,.08,dkW,deckWood,pX,.04,pZ+pD/2+dkW/2+.15,GR.pool);
+
+// Deck plank lines (visual detail on house-pool transition deck)
+for(let i=0;i<8;i++){
+  B(pW+dkW*2+.5,.003,.02,M.wF,pX,.085,D/2+.5+i*(dkGap-.6)/7,GR.pool);
+}
+// Deck plank lines on side decks
+for(let i=0;i<5;i++){
+  B(.02,.003,pD+.2,M.wF,pX-pW/2-dkW+.3+i*.3,.085,pZ,GR.pool);
+  B(.02,.003,pD+.2,M.wF,pX+pW/2+.3+i*.3,.085,pZ,GR.pool);
+}
+
+lbl('Deck',pX,.5,D/2+dkGap/2,GR.lab,'#B88');
+lbl('Piscina (7×4m)',pX,.6,pZ,GR.lab,'#44ddff');
+
+GR.cave.add(GR.fL);
+
+/* ============ UPPER FLOOR (Y=uY) ============ */
+B(W,.18,D,M.fl,0,uY,0,GR.upper);
+
+// Garage
+B(gW,.18,gD,M.fl,0,uY,-D/2-gD/2,GR.upper);
+// Garage walls
+B(gW,H,WL,M.wall,0,uY+H/2,-D/2-gD,GR.upper); // front
+B(WL,H,gD,M.wall,-gW/2,uY+H/2,-D/2-gD/2,GR.upper);
+B(WL,H,gD,M.wall,gW/2,uY+H/2,-D/2-gD/2,GR.upper);
+
+// 2 Garage doors (sectional with window panels)
+for(const gx of[-1.5,1.5]){
+  B(2.32,2.32,.06,M.gDr,gx,uY+1.16,-D/2-gD+.05,GR.upper);
+  for(let i=0;i<5;i++)B(2.3,.012,.012,M.gLn,gx,uY+.28+i*.46,-D/2-gD+.1,GR.upper);
+  B(.22,.035,.04,M.wF,gx,uY+1.08,-D/2-gD+.11,GR.upper);
+  for(let j=0;j<4;j++){
+    B(.42,.22,.018,M.gl,gx-.78+j*.52,uY+2.05,-D/2-gD+.11,GR.upper);
+    B(.44,.018,.02,M.wF,gx-.78+j*.52,uY+2.17,-D/2-gD+.11,GR.upper);
+    B(.44,.018,.02,M.wF,gx-.78+j*.52,uY+1.93,-D/2-gD+.11,GR.upper);
+  }
+}
+B(gW,H-2.32,WL,M.wall,0,uY+2.32+(H-2.32)/2,-D/2-gD,GR.upper);
+B(.22,2.32,WL,M.wall,0,uY+1.16,-D/2-gD,GR.upper);
+lbl('Portao Gar. 1',-1.5,uY+2.8,-D/2-gD-.3,GR.lab,'#aaa');
+lbl('Portao Gar. 2',1.5,uY+2.8,-D/2-gD-.3,GR.lab,'#aaa');
+
+// Cars
+function car(m,x,y,z,g){
+  B(1.65,.52,3.9,m,x,y+.46,z,g);
+  B(1.45,.42,1.75,M.cG,x,y+.95,z-.18,g);
+  B(1.42,.05,1.6,m,x,y+1.2,z-.18,g);
+  for(const[a,b]of[[-.78,-1.38],[.78,-1.38],[-.78,1.38],[.78,1.38]]){
+    C(.24,.12,M.wh,x+a,y+.24,z+b,g,12).rotation.z=Math.PI/2;
+    C(.1,.13,M.wF,x+a,y+.24,z+b,g,8).rotation.z=Math.PI/2;
+  }
+  B(.16,.08,.03,M.hl,x-.58,y+.52,z-1.97,g);B(.16,.08,.03,M.hl,x+.58,y+.52,z-1.97,g);
+  const tl=new T.MeshStandardMaterial({color:0xcc1111,emissive:0x220000,roughness:.15});
+  B(.13,.06,.03,tl,x-.62,y+.52,z+1.97,g);B(.13,.06,.03,tl,x+.62,y+.52,z+1.97,g);
+  B(1.55,.1,.06,m,x,y+.2,z-1.98,g);B(1.55,.1,.06,m,x,y+.2,z+1.98,g);
+}
+car(M.c1,-1.5,uY+.1,-D/2-gD/2,GR.fU);
+car(M.c2,1.5,uY+.1,-D/2-gD/2,GR.fU);
+
+// Main walls
+B(W,H,WL,M.wall,0,uY+H/2,-D/2,GR.upper);
+B(W,H,WL,M.wall,0,uY+H/2,D/2,GR.upper);
+B(WL,H,D,M.wall,-W/2,uY+H/2,0,GR.upper);
+B(WL,H,D,M.wall,W/2,uY+H/2,0,GR.upper);
+
+// ===== FRONT FACADE (Image 7 elevation) =====
+// The elevation shows: row of 6-7 large modern window panels on upper level
+// These are on the FRONT wall of the T3 (Z = -D/2)
+// Already have wall, now add the large front windows
+const panelCount = 6;
+const panelW = 1.15;
+const panelH = 1.8;
+const panelGap = .25;
+const totalPanels = panelCount * panelW + (panelCount-1) * panelGap;
+const startX = -totalPanels / 2 + panelW / 2;
+for (let i = 0; i < panelCount; i++) {
+  const px = startX + i * (panelW + panelGap);
+  // Large floor-to-near-ceiling window
+  winZ(panelW, panelH, px, uY + H - .4, -D/2, GR.upper, 1);
+}
+lbl('Fachada: 6 Paineis Vidro', 0, uY+H-.2, -D/2-.5, GR.lab, '#ffe');
+
+// LEFT LATERAL WINDOWS (Image 4)
+// Bedrooms are now in the back (Z>1), closet/WC in front zone
+winX(1.12,1.22,-W/2,uY+2.32,2.5,GR.upper,2);  // Suite bedroom
+winX(.48,.65,-W/2,uY+2.22,-D/2+4.5,GR.upper,1); // WC Suite (small)
+winX(.48,.65,-W/2,uY+2.22,-D/2+2.5,GR.upper,1); // Closet (small)
+lbl('Jan. Suite',-W/2-.6,uY+2.5,2.5,GR.lab,'#8ce');
+lbl('Jan. WC S.',-W/2-.6,uY+2.5,-D/2+4.5,GR.lab,'#8ce');
+
+// RIGHT LATERAL WINDOWS (Image 5)
+winX(.52,1.65,W/2,uY+2.52,-D/2+1.5,GR.upper,1); // tall stair window
+winX(1.12,1.22,W/2,uY+2.32,2.5,GR.upper,2);     // Q3 bedroom
+winX(.68,.85,W/2,uY+2.28,-D/2+2.5,GR.upper,1);   // shared WC
+lbl('Jan. Esc.',W/2+.6,uY+2.5,-D/2+1.5,GR.lab,'#8ce');
+lbl('Jan. Q3',W/2+.6,uY+2.5,2.5,GR.lab,'#8ce');
+
+// BACK FACADE (Image 9 elevation)
+// Upper level: continuous band of 7 small panel windows
+const bkCount=7, bkW=1.05, bkH=.9, bkGap=.2;
+const bkTotal=bkCount*bkW+(bkCount-1)*bkGap;
+const bkStart=-bkTotal/2+bkW/2;
+for(let i=0;i<bkCount;i++){
+  winZ(bkW,bkH,bkStart+i*(bkW+bkGap),uY+H-.35,D/2,GR.upper,1);
+}
+lbl('7 Paineis Traseiros',0,uY+H-.1,D/2+.5,GR.lab,'#ffe');
+
+// ===== UPPER FLOOR INTERIOR LAYOUT (per plan Image 8) =====
+// Layout: Garage(front/Z-neg) → Corridor zone(middle) → 3 Bedrooms(back/Z-pos)
+// Corridor runs horizontally (X axis) at Z ≈ 0
+// Between garage and bedrooms: closet+WC suite(left), shared WC(center), stairs(right)
+
+// --- HORIZONTAL CORRIDOR WALL (separates corridor zone from bedrooms) ---
+B(W,H,WL,M.wI,0,uY+H/2,1,GR.upper); // Z=1: corridor/bedrooms boundary
+
+// --- BEDROOM DIVIDERS (vertical, in bedroom zone Z>1) ---
+B(WL,H,D/2-1,M.wI,-1.7,uY+H/2,1+(D/2-1)/2,GR.upper); // between Suite and Q2
+B(WL,H,D/2-1,M.wI,1.7,uY+H/2,1+(D/2-1)/2,GR.upper);  // between Q2 and Q3
+
+// --- CORRIDOR ZONE (Z from -D/2 to 1) ---
+// Left section: Closet + WC Suite
+// Closet walls (left-back of corridor zone)
+B(WL,H,2.5,M.wI,-2.8,uY+H/2,-D/2+2.8,GR.upper); // closet right wall (vertical)
+B(2.2,H,WL,M.wI,-3.9,uY+H/2,-D/2+1.5,GR.upper); // closet back wall (horizontal)
+// WC Suite walls (between closet and corridor)
+B(WL,H,2.5,M.wI,-2.8,uY+H/2,.25,GR.upper); // WC right wall
+B(2.2,H,WL,M.wI,-3.9,uY+H/2,-D/2+4,GR.upper); // WC/closet divider
+
+// Center/Right: Shared WC
+B(WL,H,2,M.wI,1.5,uY+H/2,-D/2+2.5,GR.upper); // shared WC left wall
+B(2,H,WL,M.wI,2.5,uY+H/2,-D/2+1.5,GR.upper); // shared WC back wall
+
+// --- DOORS ---
+// Door from corridor to Suite (through corridor wall at Z=1)
+drZ(.8,2.08,-3.2,uY+1.24,1,GR.upper);
+// Door from corridor to Q2
+drZ(.8,2.08,0,uY+1.24,1,GR.upper);
+// Door from corridor to Q3
+drZ(.8,2.08,3.2,uY+1.24,1,GR.upper);
+// Door to closet (from corridor)
+drX(.7,2.08,-2.8,uY+1.24,-D/2+2.5,GR.upper);
+// Door to WC Suite (from corridor, curved swing in plan)
+drX(.7,2.08,-2.8,uY+1.24,0,GR.upper);
+// Door to shared WC
+drX(.68,2.08,1.5,uY+1.24,-D/2+2.5,GR.upper);
+// Door from garage to corridor
+drZ(.88,2.08,0,uY+1.24,-D/2,GR.upper,M.dr);
+
+// Labels corridor zone
+lbl('Corredor',0,uY+1.2,-D/2+3,GR.lab);
+lbl('Closet',-3.9,uY+1.5,-D/2+2.5,GR.lab,'#dba');
+lbl('WC Suite',-3.9,uY+1.5,-D/2+4.5,GR.lab,'#8df');
+lbl('WC Comum',2.5,uY+1.5,-D/2+2.5,GR.lab,'#8df');
+lbl('Porta Suite',-3.2,uY+2.5,1,GR.lab,'#ca8');
+lbl('Porta Q2',0,uY+2.5,1,GR.lab,'#ca8');
+lbl('Porta Q3',3.2,uY+2.5,1,GR.lab,'#ca8');
+lbl('Garagem↔Corredor',0,uY+2.5,-D/2-.3,GR.lab,'#ca8');
+
+// --- FURNITURE: Closet ---
+// Wardrobe shelving (vertical lines in plan = hanging rails/shelves)
+B(.12,2.2,.6,M.fur,-4.6,uY+1.3,-D/2+1.8,GR.fU);
+B(.12,2.2,.6,M.fur,-4.6,uY+1.3,-D/2+2.5,GR.fU);
+B(.12,2.2,.6,M.fur,-4.6,uY+1.3,-D/2+3.2,GR.fU);
+// Hanging rail
+B(.04,.04,2,M.wF,-4.5,uY+2.2,-D/2+2.5,GR.fU);
+
+// --- FURNITURE: WC Suite ---
+B(.65,.06,.65,M.tl,-3.9,uY+.13,-D/2+4.8,GR.fU); // shower base
+B(.32,.32,.26,M.toi,-3.2,uY+.36,-D/2+5,GR.fU);   // toilet
+B(.68,.52,.38,M.cnt,-4.3,uY+.86,-D/2+4.2,GR.fU);  // sink/vanity
+
+// --- FURNITURE: Shared WC ---
+B(.32,.32,.26,M.toi,2.5,uY+.36,-D/2+2.8,GR.fU);   // toilet
+B(.68,.52,.38,M.cnt,2.8,uY+.86,-D/2+1.8,GR.fU);   // sink
+// Bathtub
+B(1.15,.1,.62,M.tl,3.8,uY+.15,-D/2+2.5,GR.fU);
+B(1.15,.42,.04,M.tl,3.8,uY+.41,-D/2+2.82,GR.fU);
+B(.04,.42,.62,M.tl,4.38,uY+.41,-D/2+2.5,GR.fU);
+
+// --- FURNITURE: Suite bedroom (left, Z>1) ---
+B(1.75,.11,2.15,M.bF,-3.5,uY+.25,2.5,GR.fU);
+B(1.55,.24,1.95,M.bed,-3.5,uY+.52,2.5,GR.fU);
+B(.48,.1,.32,M.plw,-3.78,uY+.7,1.7,GR.fU);B(.48,.1,.32,M.plw,-3.22,uY+.7,1.7,GR.fU);
+B(1.65,.52,.055,M.bF,-3.5,uY+.46,1.5,GR.fU); // headboard
+B(.38,.42,.32,M.fur,-4.3,uY+.41,1.6,GR.fU);   // nightstand
+lbl('Quarto Suite',-3.5,uY+1.5,2.5,GR.lab,'#fd8');
+
+// --- FURNITURE: Bedroom 2 (center, Z>1) ---
+B(1.55,.11,1.95,M.bF,0,uY+.25,2.5,GR.fU);
+B(1.38,.24,1.75,M.bed,0,uY+.52,2.5,GR.fU);
+B(.48,.1,.32,M.plw,0,uY+.7,1.7,GR.fU);
+B(1.48,.52,.055,M.bF,0,uY+.46,1.55,GR.fU);
+lbl('Quarto 2',0,uY+1.5,2.5,GR.lab,'#fd8');
+
+// --- FURNITURE: Bedroom 3 (right, Z>1) ---
+B(1.55,.11,1.95,M.bF,3.5,uY+.25,2.5,GR.fU);
+B(1.38,.24,1.75,M.bed,3.5,uY+.52,2.5,GR.fU);
+B(.48,.1,.32,M.plw,3.5,uY+.7,1.7,GR.fU);
+B(1.48,.52,.055,M.bF,3.5,uY+.46,1.55,GR.fU);
+lbl('Quarto 3',3.5,uY+1.5,2.5,GR.lab,'#fd8');
+
+// --- STAIRS (right side, protruding, near garage) ---
+for(let i=0;i<4;i++)B(1.18,.16,.19,M.st,W/2-.88,uY+.08+i*.04,-D/2+1+i*.19,GR.upper);
+lbl('Escadas',W/2-.88,uY+.8,-D/2+1.5,GR.lab,'#ccc');
+
+GR.upper.add(GR.fU);
+
+/* ============ ROOF ============ */
+const rY=uY+H;
+B(W+.75,.2,D+.75,M.rf,0,rY+.1,0,GR.roof);
+B(gW+.35,.2,gD+.35,M.rf,0,rY+.1,-D/2-gD/2,GR.roof);
+const pH2=.28;
+for(const[a,b]of[[0,-D/2-.38],[0,D/2+.38]])B(W+.9,pH2,.08,M.rfT,a,rY+.2+pH2/2,b,GR.roof);
+for(const[a,b]of[[-W/2-.38,0],[W/2+.38,0]])B(.08,pH2,D+.9,M.rfT,a,rY+.2+pH2/2,b,GR.roof);
+B(gW+.5,pH2,.08,M.rfT,0,rY+.2+pH2/2,-D/2-gD-.18,GR.roof);
+B(.08,pH2,gD+.35,M.rfT,-gW/2-.18,rY+.2+pH2/2,-D/2-gD/2,GR.roof);
+B(.08,pH2,gD+.35,M.rfT,gW/2+.18,rY+.2+pH2/2,-D/2-gD/2,GR.roof);
+
+/* ============ SOLID WALL + GATES (muro em cimento + granito no topo) ============ */
+const fZ=-D/2-gD-3;
+const wallH=1.5;
+const graniteH=.12; // granite cap on top
+const cementMat=new T.MeshStandardMaterial({color:0xb5b0a5,roughness:.82}); // cement/concrete
+const graniteMat=new T.MeshStandardMaterial({color:0x8a8580,roughness:.45,metalness:.08}); // granite stone
+
+// Left wall section (solid cement + granite cap)
+B(3.8,wallH,.28,cementMat,-5.1,uY+wallH/2,fZ,GR.ext);
+B(3.8,graniteH,.32,graniteMat,-5.1,uY+wallH+graniteH/2,fZ,GR.ext);
+
+// Right wall section (solid cement + granite cap)
+B(3.8,wallH,.28,cementMat,5.1,uY+wallH/2,fZ,GR.ext);
+B(3.8,graniteH,.32,graniteMat,5.1,uY+wallH+graniteH/2,fZ,GR.ext);
+
+// Pillars (cement with granite caps)
+function plr(x){
+  B(.42,wallH+.3,.42,cementMat,x,uY+(wallH+.3)/2,fZ,GR.ext);
+  B(.5,graniteH,.5,graniteMat,x,uY+wallH+.3+graniteH/2,fZ,GR.ext);
+  B(.38,.05,.38,graniteMat,x,uY+wallH+.3+graniteH+.03,fZ,GR.ext);
+}
+plr(-7);plr(-3);plr(-.2);plr(3);plr(7);
+
+// Pedestrian gate (~2.5m) - metal gate with bars (only the gates are metal, not the wall)
+const pgW=2.5,pgX=-4.7+pgW/2+.15;
+B(pgW,.05,.05,M.gt,pgX,uY+1.52,fZ,GR.ext);
+B(pgW,.05,.05,M.gt,pgX,uY+.42,fZ,GR.ext);
+B(pgW,.05,.05,M.gt,pgX,uY+.92,fZ,GR.ext);
+for(let i=0;i<8;i++){
+  B(.025,1.4,.025,M.gtB,-4.45+i*.34,uY+.7,fZ,GR.ext);
+  const sp=new T.Mesh(new T.ConeGeometry(.025,.1,4),M.gtB);
+  sp.position.set(-4.45+i*.34,uY+1.48,fZ);GR.ext.add(sp);
+}
+lbl('Portao Peoes',-3.5,uY+2.3,fZ,GR.lab,'#f90');
+
+// Vehicle gate (~5.5m) - metal gate with bars
+B(5.2,.05,.05,M.gt,4.6,uY+1.52,fZ,GR.ext);
+B(5.2,.05,.05,M.gt,4.6,uY+.42,fZ,GR.ext);
+B(5.2,.05,.05,M.gt,4.6,uY+.92,fZ,GR.ext);
+for(let i=0;i<16;i++){
+  B(.025,1.4,.025,M.gtB,2.2+i*.34,uY+.7,fZ,GR.ext);
+  const sp2=new T.Mesh(new T.ConeGeometry(.025,.1,4),M.gtB);
+  sp2.position.set(2.2+i*.34,uY+1.48,fZ);GR.ext.add(sp2);
+}
+lbl('Portao Veiculos',4.6,uY+2.3,fZ,GR.lab,'#f90');
+
+// Side boundary walls (solid cement + granite cap)
+const sideLen=gD+3.2;
+B(.2,wallH,sideLen,cementMat,-7,uY+wallH/2,(fZ+(-D/2))/2,GR.ext);
+B(.24,graniteH,sideLen,graniteMat,-7,uY+wallH+graniteH/2,(fZ+(-D/2))/2,GR.ext);
+B(.2,wallH,sideLen,cementMat,7,uY+wallH/2,(fZ+(-D/2))/2,GR.ext);
+B(.24,graniteH,sideLen,graniteMat,7,uY+wallH+graniteH/2,(fZ+(-D/2))/2,GR.ext);
+
+// Driveway
+const dL=Math.abs(fZ-(-D/2-gD))+.4;
+B(5,.05,dL,M.drv,4.6,uY+.03,(fZ+(-D/2-gD))/2,GR.ext);
+B(1.4,.05,dL,M.drv,-3.5,uY+.03,(fZ+(-D/2))/2-.5,GR.ext);
+
+lbl('Muro Frontal (14m)',0,uY+2.7,fZ,GR.lab,'#ddd');
+
+/* ============ ASSEMBLE ============ */
+GR.house.add(GR.cave,GR.upper,GR.roof,GR.pool,GR.ext,GR.lab,GR.ter);
+sc.add(GR.house);
+
+/* ============ ANIMATE ============ */
+const ck=new T.Clock();
+(function anim(){
+  requestAnimationFrame(anim);oc.update();
+  const t=ck.getElapsedTime();
+  GR.pool.children.forEach(c=>{if(c.material===poolWater)c.position.y=-.08+Math.sin(t*1.2)*.006});
+  ren.render(sc,cam);labR.render(sc,cam);
+})();
+
+/* ============ UI ============ */
+let transp=false,labOn=true,furnOn=true;
+function msg(t){const e=document.getElementById('msg');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,1800)}
+function fly(p,t){
+  const sP=cam.position.clone(),sT=oc.target.clone(),eP=new T.Vector3(...p),eT=new T.Vector3(...t);
+  let f=0;(function s(){f=Math.min(f+.02,1);const e=f*f*(3-2*f);
+  cam.position.lerpVectors(sP,eP,e);oc.target.lerpVectors(sT,eT,e);oc.update();if(f<1)requestAnimationFrame(s)})();
+}
+// Active button state management
+function setActive(btn){
+  // Find section: get parent h3 before the button
+  let el=btn,section=null;
+  while(el.previousElementSibling){
+    el=el.previousElementSibling;
+    if(el.tagName==='H3'){section=el;break;}
+  }
+  // Only deactivate siblings in same section
+  if(section){
+    let sib=section.nextElementSibling;
+    while(sib&&sib.tagName!=='H3'){
+      if(sib.classList) sib.classList.remove('on');
+      sib=sib.nextElementSibling;
+    }
+  }
+  btn.classList.add('on');
+}
+// Toggle button state (for on/off toggles)
+function togBtn(btn){btn.classList.toggle('on');}
+
+window.S={
+  all(){GR.cave.visible=GR.upper.visible=GR.roof.visible=true;msg('Casa Completa');fly([28,20,35],[0,3,-3]);setActive(event.target)},
+  floor(f){GR.cave.visible=f===0;GR.upper.visible=f===1;GR.roof.visible=false;
+    msg(f?'T3 (Piso Superior)':'Cave (Piso Inferior)');
+    fly(f?[16,15,18]:[16,9,18],f?[0,uY+1.5,-2]:[0,1.5,0]);setActive(event.target)},
+  tog(w){
+    if(w==='roof'){GR.roof.visible=!GR.roof.visible;msg(GR.roof.visible?'Telhado':'Sem Telhado')}
+    if(w==='pool'){GR.pool.visible=!GR.pool.visible;msg(GR.pool.visible?'Piscina':'Sem Piscina')}
+    if(w==='transp'){transp=!transp;[M.wall,M.wI,M.fnc,cementMat].forEach(m=>{m.transparent=transp;m.opacity=transp?.12:1;m.needsUpdate=true});[M.gl,M.wF].forEach(m=>{m.transparent=true;m.opacity=transp?.08:m===M.gl?.42:1;m.needsUpdate=true});msg(transp?'Transparente':'Opaco')}
+    if(w==='labels'){labOn=!labOn;GR.lab.visible=labOn;msg(labOn?'Etiquetas':'Sem Etiquetas')}
+    if(w==='furn'){furnOn=!furnOn;GR.fL.visible=GR.fU.visible=furnOn;msg(furnOn?'Mobilia':'Sem Mobilia')}
+    if(w==='terrain'){GR.ter.visible=!GR.ter.visible;msg(GR.ter.visible?'Terreno':'Sem Terreno')}
+    togBtn(event.target);
+  },
+  view(v){
+    const V={
+      front:[[0,uY+6,fZ-16],[0,uY+1,fZ],'Frente — Muro e Portoes'],
+      facade:[[0,uY+3,-D/2-gD-10],[0,uY+1.5,-D/2-gD],'Fachada Frontal'],
+      left:[[-28,10,0],[0,3,0],'Lateral Esquerda'],
+      right:[[28,10,0],[0,3,0],'Lateral Direita'],
+      back:[[0,6,24],[0,2,0],'Traseiras — Cave Exposta'],
+      top:[[0,38,.1],[0,0,-3],'Planta'],
+      '3d':[[28,20,35],[0,3,-3],'Perspetiva 3D'],
+      section:[[28,6,0],[0,3,0],'Corte Lateral — Desnivel'],
+    };
+    const[p,t,l]=V[v];msg(l);fly(p,t);setActive(event.target);
+  }
+};
+
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);labR.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
